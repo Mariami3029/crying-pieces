@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Poster Wall</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Courier+Prime&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#f4efe9;font-family:'Courier Prime',ui-monospace,monospace;overflow:hidden;touch-action:none}
+  *{box-sizing:border-box}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block}
+  video.src{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+  .h{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;z-index:4;cursor:grab;touch-action:none;display:grid;place-items:center}
+  .h::after{content:"";width:18px;height:18px;border-radius:50%;background:#f4efe9;border:2px solid #000;box-shadow:0 0 0 2px rgba(255,255,255,.4),0 2px 10px rgba(0,0,0,.6)}
+  #ui{position:fixed;left:0;right:0;bottom:calc(10px + env(safe-area-inset-bottom));z-index:5;display:flex;flex-direction:column;gap:8px;align-items:center;padding:0 10px;pointer-events:none}
+  .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;pointer-events:auto}
+  button,label.btn{font:inherit;font-size:14px;border-radius:999px;padding:9px 14px;min-height:44px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;background:rgba(18,16,20,.62);color:#f4efe9;border:1px solid rgba(255,255,255,.3);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+  button.sel{background:#f4efe9;color:#0b0a0c}
+  button:focus-visible,label.btn:focus-within{outline:2px solid #f4efe9;outline-offset:3px}
+  input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+  .slider{display:inline-flex;align-items:center;gap:8px;font-size:13px;padding:0 14px;min-height:44px;border-radius:999px;background:rgba(18,16,20,.62);border:1px solid rgba(255,255,255,.3)}
+  input[type=range]{width:110px;accent-color:#f4efe9}
+  #rec.on{background:#e5484d;border-color:#e5484d;color:#fff}
+  #tip{position:fixed;top:calc(14px + env(safe-area-inset-top));left:0;right:0;text-align:center;font-size:13px;z-index:5;text-shadow:0 1px 8px #000;pointer-events:none;padding:0 16px;transition:opacity .8s}
+  body.clean #ui,body.clean .h,body.clean #tip{display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="cam" class="src" playsinline muted autoplay></video>
+<video id="pv" class="src" playsinline muted loop autoplay></video>
+
+<div id="tip">add your poster, then drag the 4 corners onto the wall</div>
+<div class="h" id="h0"></div><div class="h" id="h1"></div><div class="h" id="h2"></div><div class="h" id="h3"></div>
+
+<div id="ui">
+  <div class="row">
+    <label class="btn">Poster<input id="posterIn" type="file" accept="image/*,video/*"></label>
+    <span class="row" role="group" aria-label="Background">
+      <button data-bg="photo">Wall photo</button><button data-bg="camera">Camera</button><button data-bg="black">Projector</button>
+    </span>
+    <input id="wallIn" type="file" accept="image/*">
+  </div>
+  <div class="row">
+    <span class="row" role="group" aria-label="Look">
+      <button data-look="1" class="sel">Paper</button><button data-look="2">Paint</button><button data-look="0">Flat</button>
+    </span>
+    <label class="slider">opacity <input id="op" type="range" min="0.2" max="1" step="0.01" value="1"></label>
+  </div>
+  <div class="row">
+    <button id="resetC">Reset corners</button>
+    <button id="rec">● Record</button>
+    <button id="clean">Hide</button>
+  </div>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('c');
+const gl = cv.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: true });
+const cam = $('cam'), pv = $('pv');
+let W = 0, H = 0, DPR = 1;
+let bgMode = 'black', look = 1, opacity = 1;
+let wallSrc = null, posterSrc = null, posterW = 3, posterH = 4, posterIsVideo = false;
+let corners = null, rec = null, chunks = [];
+
+/* ---------- WebGL: one full-screen pass with a perspective-mapped poster ---------- */
+const vs = `attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`;
+const fs = `precision highp float;
+uniform vec2 uRes;uniform float uDpr;uniform mat3 uInv;
+uniform sampler2D uBg,uPo;uniform vec4 uBgMap;uniform float uHasBg,uLook,uOp;
+void main(){
+  vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y)/uDpr;
+  vec3 bg=vec3(0.);
+  if(uHasBg>.5){vec2 bu=(p-uBgMap.xy)/uBgMap.zw;bg=texture2D(uBg,clamp(bu,0.,1.)).rgb;}
+  vec3 q=uInv*vec3(p,1.);vec2 uv=q.xy/q.z;
+  vec3 col=bg;
+  if(q.z>0.&&uv.x>=0.&&uv.x<=1.&&uv.y>=0.&&uv.y<=1.){
+    vec4 po=texture2D(uPo,uv);
+    vec3 c=po.rgb;
+    float wl=dot(bg,vec3(.299,.587,.114));
+    if(uLook>1.5){c=c*bg*1.35;}                                 // paint: soaks into the wall
+    else if(uLook>.5&&uHasBg>.5){c=c*(.7+.55*wl);c+=.04*(wl-.5);} // paper: takes the wall's light and texture
+    // soft edge so it doesn't look cut out
+    float e=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+    float edge=smoothstep(0.,.004,e);
+    col=mix(bg,clamp(c,0.,1.),po.a*uOp*edge);
+  }
+  gl_FragColor=vec4(col,1.);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+const aLoc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(aLoc); gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n);
+const uRes = U('uRes'), uDpr = U('uDpr'), uInv = U('uInv'), uBgMap = U('uBgMap'), uHasBg = U('uHasBg'), uLook = U('uLook'), uOp = U('uOp');
+function tex(unit) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return t;
+}
+const tBg = tex(0), tPo = tex(1);
+gl.uniform1i(U('uBg'), 0); gl.uniform1i(U('uPo'), 1);
+function upload(t, unit, src) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); }
+
+/* ---------- homography: unit square -> 4 corners ---------- */
+function sq2quad(p) {
+  const [x0, y0] = p[0], [x1, y1] = p[1], [x2, y2] = p[2], [x3, y3] = p[3];
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  let g = 0, h = 0;
+  if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) { const den = dx1 * dy2 - dx2 * dy1; g = (sx * dy2 - dx2 * sy) / den; h = (dx1 * sy - sx * dy1) / den; }
+  return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
+}
+function inv3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+/* ---------- layout & corners ---------- */
+function defaultCorners() {
+  const ar = posterW / posterH, maxW = W * 0.62, maxH = H * 0.55;
+  let w = maxW, h = w / ar; if (h > maxH) { h = maxH; w = h * ar; }
+  const x = (W - w) / 2, y = (H - h) / 2 - H * 0.06;
+  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+}
+function saveCorners() { try { localStorage.setItem('poster-corners-' + bgMode, JSON.stringify(corners.map(([x, y]) => [x / W, y / H]))); } catch (e) {} }
+function loadCorners() {
+  try { const c = JSON.parse(localStorage.getItem('poster-corners-' + bgMode)); if (c && c.length === 4) return c.map(([x, y]) => [x * W, y * H]); } catch (e) {}
+  return defaultCorners();
+}
+function placeHandles() { corners.forEach(([x, y], i) => { const h = $('h' + i); h.style.left = x + 'px'; h.style.top = y + 'px'; }); }
+function resize() {
+  const oldW = W, oldH = H;
+  DPR = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  gl.viewport(0, 0, cv.width, cv.height);
+  if (corners && oldW) corners = corners.map(([x, y]) => [x * W / oldW, y * H / oldH]);
+  else corners = loadCorners();
+  placeHandles();
+}
+addEventListener('resize', resize);
+
+[0, 1, 2, 3].forEach(i => {
+  const h = $('h' + i);
+  h.addEventListener('pointerdown', e => {
+    h.setPointerCapture(e.pointerId); $('tip').style.opacity = 0;
+    const ox = e.clientX - corners[i][0], oy = e.clientY - corners[i][1];
+    const move = ev => { corners[i] = [ev.clientX - ox, ev.clientY - oy]; placeHandles(); };
+    const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); saveCorners(); };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  });
+});
+// drag the whole poster by touching inside it
+cv.addEventListener('pointerdown', e => {
+  const inv = inv3(sq2quad(corners));
+  const q = [inv[0] * e.clientX + inv[1] * e.clientY + inv[2], inv[3] * e.clientX + inv[4] * e.clientY + inv[5], inv[6] * e.clientX + inv[7] * e.clientY + inv[8]];
+  const u = q[0] / q[2], v = q[1] / q[2];
+  if (document.body.classList.contains('clean')) { document.body.classList.remove('clean'); return; }
+  if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
+  cv.setPointerCapture(e.pointerId);
+  let lx = e.clientX, ly = e.clientY;
+  const move = ev => { const dx = ev.clientX - lx, dy = ev.clientY - ly; lx = ev.clientX; ly = ev.clientY; corners = corners.map(([x, y]) => [x + dx, y + dy]); placeHandles(); };
+  const up = () => { cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); saveCorners(); };
+  cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up);
+});
+
+/* ---------- sources ---------- */
+function placeholderPoster() {
+  const c = document.createElement('canvas'); c.width = 900; c.height = 1200;
+  const x = c.getContext('2d');
+  x.fillStyle = '#e8463a'; x.fillRect(0, 0, 900, 1200);
+  x.fillStyle = '#f4efe9'; x.font = "bold 150px 'Courier Prime', monospace"; x.fillText('YOUR', 70, 300); x.fillText('POSTER', 70, 450);
+  x.font = "48px 'Courier Prime', monospace"; x.fillText('tap "Poster" to add yours', 70, 1080);
+  return c;
+}
+function setPoster(src, w, h, isVideo, fresh) {
+  posterSrc = src; posterW = w; posterH = h; posterIsVideo = isVideo;
+  if (!isVideo) upload(tPo, 1, src);
+  if (fresh) { corners = defaultCorners(); placeHandles(); saveCorners(); }
+}
+$('posterIn').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const url = URL.createObjectURL(f);
+  if (f.type.startsWith('video')) {
+    pv.src = url; pv.onloadeddata = () => { pv.play().catch(() => {}); setPoster(pv, pv.videoWidth, pv.videoHeight, true, true); };
+  } else {
+    const im = new Image(); im.onload = () => setPoster(im, im.width, im.height, false, true); im.src = url;
+  }
+});
+
+async function setBg(mode) {
+  bgMode = mode;
+  document.querySelectorAll('[data-bg]').forEach(b => b.classList.toggle('sel', b.dataset.bg === mode));
+  if (mode !== 'camera' && cam.srcObject) { cam.srcObject.getTracks().forEach(t => t.stop()); cam.srcObject = null; }
+  if (mode === 'camera') {
+    try {
+      cam.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      await cam.play();
+    } catch (e) { $('tip').textContent = 'camera unavailable, use Wall photo instead'; $('tip').style.opacity = 1; }
+  }
+  if (mode === 'photo' && !wallSrc) $('wallIn').click();
+  corners = loadCorners(); placeHandles();
+}
+$('wallIn').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const im = new Image(); im.onload = () => { wallSrc = im; upload(tBg, 0, im); }; im.src = URL.createObjectURL(f);
+});
+document.querySelectorAll('[data-bg]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.bg === 'photo' && bgMode === 'photo') $('wallIn').click(); else setBg(b.dataset.bg);
+}));
+document.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => {
+  look = +b.dataset.look; document.querySelectorAll('[data-look]').forEach(x => x.classList.toggle('sel', x === b));
+}));
+$('op').addEventListener('input', e => opacity = +e.target.value);
+$('resetC').addEventListener('click', () => { corners = defaultCorners(); placeHandles(); saveCorners(); });
+$('clean').addEventListener('click', () => { document.body.classList.add('clean'); try { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} });
+
+/* ---------- render ---------- */
+function bgMap(sw, sh) { const s = Math.max(W / sw, H / sh); return [(W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s]; }
+function draw() {
+  requestAnimationFrame(draw);
+  let has = 0, map = [0, 0, 1, 1];
+  if (bgMode === 'camera' && cam.readyState >= 2) { upload(tBg, 0, cam); has = 1; map = bgMap(cam.videoWidth, cam.videoHeight); }
+  else if (bgMode === 'photo' && wallSrc) { has = 1; map = bgMap(wallSrc.width, wallSrc.height); }
+  if (posterIsVideo && pv.readyState >= 2) upload(tPo, 1, pv);
+  const inv = inv3(sq2quad(corners));
+  gl.uniform2f(uRes, cv.width, cv.height); gl.uniform1f(uDpr, DPR);
+  gl.uniformMatrix3fv(uInv, false, [inv[0], inv[3], inv[6], inv[1], inv[4], inv[7], inv[2], inv[5], inv[8]]);
+  gl.uniform4f(uBgMap, map[0], map[1], map[2], map[3]); gl.uniform1f(uHasBg, has);
+  gl.uniform1f(uLook, has ? look : 0); gl.uniform1f(uOp, opacity);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+/* ---------- record ---------- */
+$('rec').addEventListener('click', () => {
+  const btn = $('rec');
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  if (!cv.captureStream || !window.MediaRecorder) { btn.textContent = 'Not supported'; return; }
+  const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  const type = types.find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  rec = new MediaRecorder(cv.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 10e6 } : {});
+  chunks = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    const mt = rec.mimeType || type || 'video/webm';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, { type: mt }));
+    a.download = 'poster-wall-' + Date.now() + (mt.includes('mp4') ? '.mp4' : '.webm');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    btn.classList.remove('on'); btn.textContent = '● Record';
+  };
+  if (posterIsVideo) { pv.currentTime = 0; pv.play().catch(() => {}); }
+  rec.start(250); btn.classList.add('on'); btn.textContent = '■ Stop';
+});
+
+/* ---------- start ---------- */
+resize();
+const ph = placeholderPoster(); setPoster(ph, ph.width, ph.height, false);
+setBg('black');
+document.fonts && document.fonts.ready.then(() => { if (posterSrc === ph) { const p2 = placeholderPoster(); setPoster(p2, p2.width, p2.height, false); } });
+draw();
+}
+</script>
+</body>
+</html>
