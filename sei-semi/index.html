@@ -52,8 +52,21 @@
 
 <video id="vid" src="anno.mp4" muted playsinline loop preload="auto" crossorigin="anonymous" style="display:none"></video>
 
+<script>
+(function(){const $=id=>document.getElementById(id),vid=$('vid'),cap=$('cap');
+  window.SEI={stopAR:null};
+  $('nocam').addEventListener('click',()=>{const v=document.createElement('video');v.src='anno.mp4';v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.loop=true;v.autoplay=true;
+    $('solo').replaceChildren(v);cap.textContent='Un anno in dodici secondi';document.body.classList.add('in-solo');v.play().catch(()=>{});});
+  $('back').addEventListener('click',()=>{if(SEI.stopAR)SEI.stopAR();$('solo').replaceChildren();document.body.classList.remove('in-ar','in-solo');});
+  $('go').addEventListener('click',()=>{if(!SEI.startAR)$('msg').textContent='Carico la realtà aumentata… riprova tra un secondo.';else SEI.startAR();});
+  window.addEventListener('error',e=>{if(!SEI.startAR)$('msg').textContent='La realtà aumentata non si è caricata. Puoi guardare l’animazione senza fotocamera.';});
+})();
+</script>
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.module.js" } }
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.150.1/examples/jsm/"
+} }
 </script>
 <script type="module">
 import * as THREE from 'three';
@@ -63,7 +76,7 @@ let mindar=null,hold=null;
 
 async function unlock(){try{await vid.play();vid.pause();vid.currentTime=0;}catch(e){}}
 
-$('go').addEventListener('click',async()=>{
+SEI.startAR=async()=>{
   msg.textContent='Avvio la fotocamera…';$('go').disabled=true;await unlock();
   try{
     mindar=new MindARThree({container:$('ar'),imageTargetSrc:'sei-semi.mind',maxTrack:1,uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:0.0001,filterBeta:0.001});
@@ -78,18 +91,13 @@ $('go').addEventListener('click',async()=>{
     await mindar.start();
     renderer.setAnimationLoop(()=>renderer.render(scene,camera));
     msg.textContent='';
-  }catch(e){stopAR();msg.textContent='Non riesco ad aprire la fotocamera. Puoi guardare l’animazione senza.';}
+  }catch(e){stopAR();document.body.classList.remove('in-ar');msg.textContent='Non riesco ad aprire la fotocamera. Puoi guardare l’animazione senza.';}
   $('go').disabled=false;
-});
-
-$('nocam').addEventListener('click',()=>{
-  const v=vid.cloneNode();v.style.display='block';v.autoplay=true;$('solo').replaceChildren(v);
-  cap.textContent='Un anno in dodici secondi';document.body.classList.add('in-solo');v.play().catch(()=>{});
-});
+};
 
 function stopAR(){if(mindar){try{mindar.renderer.setAnimationLoop(null);mindar.stop();}catch(e){}mindar=null;$('ar').replaceChildren();}
   clearTimeout(hold);vid.pause();vid.currentTime=0;}
-$('back').addEventListener('click',()=>{stopAR();$('solo').replaceChildren();document.body.classList.remove('in-ar','in-solo');});
+SEI.stopAR=stopAR;
 </script>
 </body>
 </html>
