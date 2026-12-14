@@ -34,7 +34,7 @@
 </head>
 <body>
 <main class="intro">
-  <div class="top"><span>PUNICA GRANATUM · PERSEFONE</span><span>70 × 100</span></div>
+  <div class="top"><span>PUNICA GRANATUM · PERSEFONE</span><span>70 × 100 · v3</span></div>
   <div>
     <h1>Sei semi</h1>
     <p>Apri la fotocamera e inquadra tutto il poster. Prima vedrai l’immagine stampata, poi l’anno comincia a girare: il frutto scende sottoterra con Persefone e torna in primavera.</p>
@@ -59,7 +59,9 @@
     $('solo').replaceChildren(v);cap.textContent='Un anno in dodici secondi';document.body.classList.add('in-solo');v.play().catch(()=>{});});
   $('back').addEventListener('click',()=>{if(SEI.stopAR)SEI.stopAR();$('solo').replaceChildren();document.body.classList.remove('in-ar','in-solo');});
   $('go').addEventListener('click',()=>{if(!SEI.startAR)$('msg').textContent='Carico la realtà aumentata… riprova tra un secondo.';else SEI.startAR();});
-  window.addEventListener('error',e=>{if(!SEI.startAR)$('msg').textContent='La realtà aumentata non si è caricata. Puoi guardare l’animazione senza fotocamera.';});
+  const show=t=>{$('msg').textContent=t;$('cap').textContent=t;};
+  window.addEventListener('error',e=>show('Errore: '+(e.message||(e.target&&e.target.src)||'risorsa non caricata')),true);
+  window.addEventListener('unhandledrejection',e=>show('Errore: '+((e.reason&&e.reason.message)||e.reason)));
 })();
 </script>
 <script type="importmap">
@@ -91,7 +93,7 @@ SEI.startAR=async()=>{
     await mindar.start();
     renderer.setAnimationLoop(()=>renderer.render(scene,camera));
     msg.textContent='';
-  }catch(e){stopAR();document.body.classList.remove('in-ar');msg.textContent='Non riesco ad aprire la fotocamera. Puoi guardare l’animazione senza.';}
+  }catch(e){stopAR();document.body.classList.remove('in-ar');msg.textContent='Non riesco ad aprire la fotocamera ('+(e&&e.message||e)+'). Puoi guardare l’animazione senza.';}
   $('go').disabled=false;
 };
 
